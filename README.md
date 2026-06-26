@@ -44,12 +44,15 @@ corporate proxy that allows `azurewebsites.net` but blocks `azurecontainer.io`).
 
 ## Contents
 - [What it does](#what-it-does)
+- [Getting started (local setup)](#getting-started-local-setup)
 - [Repository layout](#repository-layout)
 - [Live deployment](#live-deployment)
 - [Configuration (`.env`)](#configuration-env)
 - [Deploy / tear down](#deploy--tear-down)
+- [Platform setup walkthrough](#platform-setup-walkthrough)
 - [Adapter endpoints](#adapter-endpoints)
 - [Using it](#using-it)
+- [UI surfaces](#ui-surfaces)
 - [Call summaries (Azure OpenAI / GPT)](#call-summaries-azure-openai--gpt)
 - [Genesys agent UI — Interaction Widget](#genesys-agent-ui--interaction-widget)
 - [Cognigy delivery](#cognigy-delivery)
@@ -57,6 +60,7 @@ corporate proxy that allows `azurewebsites.net` but blocks `azurecontainer.io`).
 - [Local development & tests](#local-development--tests)
 - [Environment variable reference](#environment-variable-reference)
 - [Operations & diagnostics](#operations--diagnostics)
+- [Help](#help)
 - [App Service gotchas (read before deploying)](#app-service-gotchas-read-before-deploying)
 - [Design decisions](#design-decisions)
 
@@ -76,6 +80,37 @@ corporate proxy that allows `azurewebsites.net` but blocks `azurecontainer.io`).
 5. **Surfaces the summary in the Genesys agent UI** via an **Interaction Widget**,
    correlated to the live call by `conversationId`. Agents can **edit** the summary
    and **push it back onto the Genesys conversation** (participant attributes).
+
+## Getting started (local setup)
+
+### Prerequisites
+- Python 3.11+ (matches `pyproject.toml`).
+- `pip` and GNU `make` for the helper targets.
+- Optional: the repo vendors `azure-cli-2.87.0-x64/`; add its `bin/az.cmd` to `PATH` or install the Azure CLI yourself so `make deploy`, `make logs`, and friends work even behind a locked-down proxy.
+
+### Bootstrap the repo
+1. Copy `.env.example` to `.env` and set the minimum secrets (`AUDIOHOOK_API_KEY`, `AUDIOHOOK_CLIENT_SECRET`, `ELEVENLABS_API_KEY`). Leave Cognigy/Genesys/Azure values blank until you need those integrations.
+2. Run `make install` to create `.venv` and install `.[dev]` dependencies. If `make` is unavailable, run the equivalent commands manually:
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate  # Windows PowerShell: .venv\Scripts\Activate.ps1
+   pip install --upgrade pip
+   pip install -e ".[dev]"
+   ```
+3. Generate the synthetic audio fixtures used by the tests with `make fixtures`.
+
+### Run the services locally
+- `make run` → adapter on `http://localhost:8080` (WebSocket `/audiohook`, Genesys widget `/widget`, summaries `/summary/<conversationId>`).
+- `uvicorn mock_cognigy.app:app --reload --port 9000` → monitoring UI at `http://localhost:9000`.
+- `uvicorn mic_ui.app:app --reload --port 9100` → browser microphone bridge at `http://localhost:9100`. This app is for local demos only; production calls come from Genesys AudioHook.
+
+Open the mic UI to speak through the full pipeline, or replay a WAV with `python -m tests.stub.client --url ws://localhost:8080/audiohook --audio tests/fixtures/sample_en.wav --api-key "$AUDIOHOOK_API_KEY" --client-secret "$AUDIOHOOK_CLIENT_SECRET"`. The Genesys widget preview is available at `http://localhost:8080/widget?conversationId=demo`.
+
+### Test and deploy
+- `make test` runs the unit suite; `make e2e` runs the end-to-end suite (requires a live ElevenLabs key).
+- `make help` lists additional automation such as `make deploy`, `make logs`, and `make destroy`.
+- `build_adaptr.py` and `cleanup_adaptr.py` wrap the full Azure build/teardown flow and will reuse the bundled Azure CLI when `az` is not on `PATH`.
+
 
 ---
 
@@ -195,6 +230,14 @@ python cleanup_adaptr.py          # delete the whole resource group (confirm) ; 
 
 Resolved names/URLs are written to `.deploy.env` after each deploy.
 
+## Platform setup walkthrough
+
+1. Prepare secrets and config: copy `.env.example` to `.env`, then set the required values for AudioHook (`AUDIOHOOK_API_KEY`, `AUDIOHOOK_CLIENT_SECRET`), ElevenLabs (`ELEVENLABS_API_KEY`), Azure (`AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `ACR_NAME`), and whichever optional integrations you plan to enable (Cognigy, Genesys write-back, Azure OpenAI). Keep this file out of version control.
+2. Bootstrap the tooling: run `make install` (or activate a virtual environment and `pip install -e .[dev]`) followed by `make fixtures` so tests and helper scripts have their dependencies. If you are behind the corporate proxy, point the `AZ` Makefile variable at the bundled Azure CLI before deploying.
+3. Stand up the Azure platform: authenticate with `az login`, then run `python build_adaptr.py`. The script provisions or updates the resource group, ACR, App Service plan, and three web apps, pushes digest-pinned images, and prints the resulting URLs in the console and `.deploy.env`.
+4. Connect the live services: in Genesys Cloud, configure the AudioHook Monitor with `wss://<adapter-host>/audiohook` plus the shared API key/secret. Install the Interaction Widget using the URL in [UI surfaces](#ui-surfaces), and point any Cognigy webhook at the adapter if you want downstream delivery.
+5. Validate the pipeline end to end: curl the adapter `/health` endpoint to confirm the build marker, open the monitoring page to watch transcripts, and (for local-only smoke tests) use the `mic_ui` browser mic behind your firewall or the stub client in `tests/` to push audio. Once Genesys traffic is flowing, the monitoring UI and widget populate automatically.
+
 **Quick adapter-only redeploy:** `bash redeploy_adaptr.sh` (rebuilds the adapter image
 and **pins it by digest** so App Service actually pulls the new code — see gotchas).
 
@@ -245,6 +288,13 @@ Genesys connects from its own cloud (not your proxy), so it reaches the endpoint
 > **Note:** Genesys *pauses* the AudioHook stream during pure hold music (no live
 > conversation to monitor), so hold music isn't transcribed — by design. The caller,
 > IVR speech and agent are.
+
+## UI surfaces
+
+- **Genesys agent widget (`/widget`)** — the production agent-facing surface served by the adapter. Register it as an Interaction Widget in Genesys using `https://<adapter-host>/widget?conversationId={{gcConversationId}}`. Agents get the live summary panel that polls `/summary/<conversationId>`, can edit the copy before it is saved, and—when the Genesys OAuth client is in place—can push the polished summary back onto the conversation.
+- **`mock_cognigy` monitoring UI** — FastAPI app on port 9000 that mirrors what a real Cognigy automation would see. It streams transcripts and summaries over `/ws`, surfaces delivery diagnostics, and is the go-to dashboard for demos, validation, and troubleshooting. Run it locally with `uvicorn mock_cognigy.app:app --reload --port 9000` or deploy it as the companion web app alongside the adapter.
+- **`mic_ui` browser mic** — FastAPI app on port 9100 that signs an AudioHook session from your laptop browser so you can simulate a caller end-to-end. Treat it as a local-only testing utility: keep it firewalled, and never expose it to the public internet. In production, Genesys AudioHook Monitor remains the sole source of call audio.
+
 
 ---
 
@@ -392,6 +442,14 @@ curl -s https://audiohook-poc-adapter-13b663.azurewebsites.net/summary/<conversa
 ```
 `AUDIO_CAPTURE=true` dumps the exact bytes sent to ElevenLabs to `/captures` for offline
 replay. Logs also flow to Log Analytics.
+
+## Help
+
+- Run `make help` for a command overview (install, build, deploy, logs, destroy).
+- `PLAN.md` tracks outstanding work; `Operations & diagnostics` and `App Service gotchas` cover day-two troubleshooting tips.
+- The automation scripts `build_adaptr.py` and `cleanup_adaptr.py` manage Azure resources end-to-end; pass `--help` to either script for usage details.
+- If the corporate proxy blocks `az`, use the bundled `azure-cli-2.87.0-x64/` directory or point the `Makefile` variable `AZ` at an approved installation.
+
 
 ---
 
