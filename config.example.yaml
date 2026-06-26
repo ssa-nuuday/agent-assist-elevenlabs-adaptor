@@ -1,0 +1,87 @@
+# =============================================================================
+# config.example.yaml  —  copy to config.yaml and fill in.
+# Secrets should come from environment variables (see .env.example), NOT be
+# committed here. Values like ${ELEVENLABS_API_KEY} are resolved from the env.
+# =============================================================================
+
+# Which AudioHook client drives the adapter.
+#   stub    -> local mock client (POC). TLS optional, ws:// is fine.
+#   genesys -> a real Genesys org connects to this adapter. Requires public-CA
+#              TLS (self-signed is rejected by Genesys) and the Genesys-side
+#              AudioHook Monitor integration configured with the SAME api key/secret.
+mode: stub            # stub | genesys
+
+# -----------------------------------------------------------------------------
+# Adapter (the AudioHook *server* — Genesys or the stub connects TO this)
+# -----------------------------------------------------------------------------
+adapter:
+  bind_host: 0.0.0.0
+  bind_port: 8080
+  ws_path: /audiohook          # endpoint path the client connects to
+  public_fqdn: ""              # set after ACI deploy, e.g. poc-audiohook.westeurope.azurecontainer.io
+  health_path: /health
+  tls:
+    enabled: false             # false = ws:// (stub). true = wss:// via sidecar (required for genesys mode)
+    mode: sidecar              # sidecar (Caddy/nginx terminates TLS) | none
+    domain: ""                 # public domain for a CA-signed cert when enabled
+  shutdown_grace_seconds: 20   # drain in-flight WSS connections on rollout
+
+# -----------------------------------------------------------------------------
+# AudioHook protocol auth  (shared secret between adapter and the AudioHook client)
+# The SAME api_key + client_secret must be set on the Genesys integration in genesys mode.
+# -----------------------------------------------------------------------------
+audiohook:
+  organization_id: "${GENESYS_ORG_ID}"      # placeholder; only needed for genesys mode
+  auth:
+    api_key: "${AUDIOHOOK_API_KEY}"          # placeholder
+    client_secret: "${AUDIOHOOK_CLIENT_SECRET}"   # placeholder (base64 secret used for HTTP signature)
+  # Audio that the client will send. CONFIRM against Genesys protocol-reference.
+  input_audio:
+    encoding: PCMU              # PCMU (G.711 u-law) | L16   CONFIRM
+    sample_rate_hz: 8000        # CONFIRM
+    channels: 1                 # 1 = mono (customer only) | 2 = dual (customer+agent)
+  # Genesys regional IP ranges to allow, if you enforce an allowlist (genesys mode).
+  allowlist_cidrs: []
+
+# -----------------------------------------------------------------------------
+# Speech-to-text provider  (kept swappable behind an STTProvider interface)
+# -----------------------------------------------------------------------------
+stt:
+  provider: elevenlabs         # elevenlabs | azure_speech | whisper (only elevenlabs implemented for POC)
+  elevenlabs:
+    api_key: "${ELEVENLABS_API_KEY}"         # placeholder
+    endpoint: ""               # CONFIRM current streaming STT endpoint from ElevenLabs docs
+    model: ""                  # CONFIRM (e.g. the streaming STT model id)
+    language: "da"             # Danish — change as needed
+    # Format the adapter must resample TO before sending to ElevenLabs. CONFIRM.
+    target_audio:
+      encoding: pcm_s16le
+      sample_rate_hz: 16000
+      channels: 1
+
+# -----------------------------------------------------------------------------
+# Transcript sink (mock Cognigy for the POC)
+# -----------------------------------------------------------------------------
+transcript:
+  log: true                    # always log transcripts
+  webhook_url: "${TRANSCRIPT_WEBHOOK_URL}"   # placeholder; POST transcripts here (mock Cognigy)
+  include_conversation_id: true
+
+# -----------------------------------------------------------------------------
+# Stub driver  (used only when mode: stub)
+# -----------------------------------------------------------------------------
+stub:
+  target_ws_url: "ws://localhost:8080/audiohook"   # or wss://<public_fqdn>/audiohook for deployed ACI
+  audio_fixture: "tests/fixtures/sample_da.wav"     # use real Danish audio for a meaningful STT check
+  realtime_pace: true          # send frames at real-time speed, like a live call
+  conversation_id: "poc-0001"  # fake conversation id sent in the open message
+  frame_ms: 100                # audio chunk size per frame (CONFIRM against protocol)
+
+# -----------------------------------------------------------------------------
+# Observability
+# -----------------------------------------------------------------------------
+logging:
+  level: INFO                  # DEBUG | INFO | WARN | ERROR
+  json: true
+metrics:
+  measure_first_transcript_latency: true   # first-audio -> first-transcript, per stream

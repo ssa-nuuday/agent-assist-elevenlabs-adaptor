@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "audiohook-adapter"
+version = "0.1.0"
+description = "Genesys AudioHook Monitor → ElevenLabs STT adapter"
+requires-python = ">=3.11"
+
+dependencies = [
+    # Web framework
+    "fastapi>=0.111",
+    "uvicorn[standard]>=0.29",
+    # Outbound WebSocket (ElevenLabs)
+    "websockets>=12",
+    # Webhook HTTP client
+    "aiohttp>=3.9",
+    # Pydantic v2
+    "pydantic>=2.6",
+    # .env loading
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+prod = [
+    "fastapi>=0.111",
+    "uvicorn[standard]>=0.29",
+    "websockets>=12",
+    "aiohttp>=3.9",
+    "pydantic>=2.6",
+    "python-dotenv>=1.0",
+]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "pytest-timeout>=2.3",
+    "aiohttp>=3.9",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = [
+    "e2e: end-to-end tests (require running adapter + real ElevenLabs key)",
+]
+# Unit tests run by default; e2e requires -m e2e or no marker filter
+addopts = "-v --timeout=60"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["adapter*"]

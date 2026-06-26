@@ -1,0 +1,46 @@
+# Secrets — NEVER commit these
+.env
+*.env.local
+*.secret
+
+# build_adaptr.py deploy state (resolved resource names; machine-specific)
+.deploy.env
+
+# Terraform state (contains secrets in plaintext)
+infra/.terraform/
+infra/.terraform.lock.hcl
+infra/terraform.tfstate
+infra/terraform.tfstate.backup
+infra/terraform.tfvars
+infra/*.auto.tfvars
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Pytest
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+
+# Docker
+.dockerignore.local
+
+# OS
+.DS_Store
+Thumbs.db
+capdbg/*.ulaw
+azure-cli-2.87.0-x64/

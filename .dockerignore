@@ -1,0 +1,19 @@
+# Keep the ACR build context small — exclude bundled tooling and local cruft.
+# NOTE: avoid '!negations' here — they defeat Docker's directory pruning and force
+# a full walk of azure-cli-*/ (tens of thousands of files), hanging the build.
+azure-cli-*/
+terraform/
+.venv/
+.git/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.zip
+.deploy.env
+.env
+infra/.terraform/
+infra/*.tfstate*
+*.wav
+node_modules/
+capdbg/
+*.log
